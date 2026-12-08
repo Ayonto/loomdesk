@@ -1,0 +1,20 @@
+LoomDesk for Windows x64
+
+Extract the ZIP on both PCs. Double-click LoomDesk Desktop.exe on each one.
+Keep the extracted files together.
+
+First connection
+1. On the viewer, choose Copy device code. Send that public code to the host.
+2. On the host, open Share and paste the viewer's code. For a LAN connection
+   use the suggested address, then click Create invitation and Copy invitation.
+3. Send the invitation back to the viewer using your trusted channel.
+4. On the viewer, paste it under Connect, review the host fingerprint and
+   click Connect. On the host, check the viewer fingerprint and Allow control.
+
+The invitation is encrypted for the selected viewer and expires in five
+minutes. A new session needs a new invitation. For repeat sessions, use
+Recent PCs > Invite on the host.
+
+Use Settings for monitor, video, audio, clipboard, local preview and files.
+Either person can end an active session. Each PC keeps its own private
+identity. For internet connections and advanced CLI use, see README.md.
