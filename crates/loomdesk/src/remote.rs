@@ -49,9 +49,18 @@ pub async fn host(
     listener: Listener,
     peer: &str,
     options: Capture,
-    mut workflows: DesktopWorkflows,
+    workflows: DesktopWorkflows,
 ) -> Result<()> {
     let request = listener.desktop_request().await?;
+    host_request(request, peer, options, workflows).await
+}
+
+pub async fn host_request(
+    request: loomdesk_core::PendingDesktop,
+    peer: &str,
+    options: Capture,
+    mut workflows: DesktopWorkflows,
+) -> Result<()> {
     let monitor = Monitor::capture_output(options.monitor)?;
     let available = request
         .requested

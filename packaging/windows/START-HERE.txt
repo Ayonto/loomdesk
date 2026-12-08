@@ -1,20 +1,21 @@
 LoomDesk for Windows x64
 
-Extract the ZIP on both PCs. Double-click LoomDesk Desktop.exe on each one.
-Keep the extracted files together.
+Extract this ZIP on both PCs. Open LoomDesk Desktop.exe and keep the files together.
 
-First connection
-1. On the viewer, choose Copy device code. Send that public code to the host.
-2. On the host, open Share and paste the viewer's code. For a LAN connection
-   use the suggested address, then click Create invitation and Copy invitation.
-3. Send the invitation back to the viewer using your trusted channel.
-4. On the viewer, paste it under Connect, review the host fingerprint and
-   click Connect. On the host, check the viewer fingerprint and Allow control.
+1. On the PC whose screen you want to share, click Create invitation.
+   Click Copy invitation and send it privately to the viewer.
+2. On the viewing PC, paste it under View another PC and click Connect.
+3. On the sharing PC, check the viewer's fingerprint and click Allow control.
+   The viewer can find their fingerprint under Settings > Device identity.
 
-The invitation is encrypted for the selected viewer and expires in five
-minutes. A new session needs a new invitation. For repeat sessions, use
-Recent PCs > Invite on the host.
+If the host cannot be reached, the viewer gets a return invitation. Send it
+back. On the sharing PC, open Connect back, paste it and click Connect to viewer.
+Approve on the sharing PC as usual.
 
-Use Settings for monitor, video, audio, clipboard, local preview and files.
-Either person can end an active session. Each PC keeps its own private
-identity. For internet connections and advanced CLI use, see README.md.
+Invitations expire in five minutes. The first invitation includes the PC's
+network addresses. Recent PCs > Invite encrypts the next invitation for a
+previously approved viewer with a saved encryption key.
+
+LoomDesk tries local addresses, global IPv6 and automatic router mapping.
+Windows may ask for firewall permission. If both networks block inbound
+traffic, see Network > Advanced and README.md for manual addressing.

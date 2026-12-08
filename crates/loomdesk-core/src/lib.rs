@@ -1,6 +1,7 @@
 //! Device identities and one-shot, direct QUIC pairing.
 pub mod desktop;
 mod pairing;
+pub use pairing::direct;
 
 use anyhow::{Result, ensure};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};

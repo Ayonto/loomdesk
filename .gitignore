@@ -1,5 +1,28 @@
+# Local chat handoffs and agent settings
+/CHAT_CONTEXT.md
+/.codex/
+
+# Rust builds and packaged Windows releases
 /target/
 /dist/
+
+# Local device identities, invitations, and recent connection history
+/local-pairing-backup/
 *.invite
 *.card
 *.dpapi
+desktop.json
+desktop.json.*.tmp
+
+# Local test logs and Python packaging caches
+*.log
+__pycache__/
+*.pyc
+
+# Per-user IDE and operating system files
+.vs/
+*.suo
+*.user
+.DS_Store
+Thumbs.db
+Desktop.ini

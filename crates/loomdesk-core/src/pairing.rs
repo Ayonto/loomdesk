@@ -12,6 +12,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::time::{Instant, timeout, timeout_at};
+pub mod direct;
 
 const ALPN: &[u8] = b"loomdesk/pair/1";
 const DESKTOP: &[u8] = b"loomdesk/desktop/3";
@@ -252,6 +253,7 @@ impl Listener {
                                 peer: self.peer,
                                 server: self.resume_config,
                                 grant: None,
+                                host: true,
                             },
                             send,
                         ));
@@ -289,6 +291,7 @@ pub struct Session {
     peer: DeviceCard,
     server: Option<quinn::ServerConfig>,
     grant: Option<Grant>,
+    host: bool,
 }
 
 // Only ever serialized inside the mutually authenticated connection. Neither the
@@ -315,7 +318,7 @@ impl Session {
         let grant = self.grant.as_ref().context("missing approval")?;
         ensure!(lane.enabled(grant.workflows), "workflow was not approved");
         let proof = [grant.ticket.as_bytes(), &[lane as u8]].concat();
-        if self.server.is_some() {
+        if self.host {
             let (send, mut recv) = self.connection.accept_bi().await?;
             let mut header = [0; 65];
             recv.read_exact(&mut header).await?;
@@ -479,6 +482,15 @@ pub async fn view_with_workflows(
     requested: Workflows,
 ) -> Result<Session> {
     let (mut session, mut reply) = dial(id, peer, invite, "", Some(requested)).await?;
+    receive_grant(&mut session, &mut reply, requested).await?;
+    Ok(session)
+}
+
+async fn receive_grant(
+    session: &mut Session,
+    reply: &mut quinn::RecvStream,
+    requested: Workflows,
+) -> Result<()> {
     let answer = timeout(Duration::from_secs(75), reply.read_to_end(512))
         .await
         .context("host approval timed out")??;
@@ -492,7 +504,7 @@ pub async fn view_with_workflows(
         "invalid continuation credential"
     );
     session.grant = Some(grant);
-    Ok(session)
+    Ok(())
 }
 
 async fn dial(
@@ -556,6 +568,7 @@ async fn dial(
                 endpoint,
                 peer: peer.clone(),
                 server: None,
+                host: false,
                 grant: None,
             },
             recv,

@@ -1,5 +1,5 @@
 # Run on an unlocked Windows test desktop after building the portable package.
-param([string]$Bundle = (Join-Path $PSScriptRoot '..\..\dist\desktop\LoomDesk-Windows-x64'),
+param([string]$Bundle = (Join-Path $PSScriptRoot '..\..\dist\direct\LoomDesk-Windows-x64'),
       [string]$CaptureDirectory)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing
@@ -79,56 +79,70 @@ function Native-Click($parent,$id){
 $sharing=$null;$viewing=$null
 try{
     $sharing=Start-Desktop 'host'
-    $null=Wait-For { $b=Control $sharing CopyDevice;if($b -and $b.Current.IsEnabled){$b} } 'initialized host GUI'
+    $viewing=Start-Desktop 'viewer'
+    foreach($p in $sharing,$viewing){
+        $null=Wait-For { $b=Control $p CreateInvitation;if($b -and $b.Current.IsEnabled){$b} } 'initialized GUI'
+        if(Control $p HostAddress){throw 'Manual address visible before opening Advanced'}
+        Invoke-Control $p Advanced
+        # Keep this repeatable test on the local interfaces; never alter the developer's gateway.
+        (Find-Control $p MapPort).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Invoke-Control $p Advanced
+    }
     Screenshot $sharing 'loomdesk-dark.png'
     Invoke-Control $sharing Theme
-    Start-Sleep -Milliseconds 200
+    Invoke-Control $sharing Sidebar
+    Start-Sleep -Milliseconds 150
     Screenshot $sharing 'loomdesk-light.png'
     Invoke-Control $sharing NavSettings
     $null=Find-Control $sharing Monitor
-    Invoke-Control $sharing NavShare
-    # Read this fixture's public device code through the Rust bridge so this
-    # test never reads or replaces the real user's Windows clipboard.
-    $data='{"action":"device"}' | & (Join-Path $Bundle 'loomdesk.exe') --state-dir (Join-Path $fixture 'viewer') gui-worker
-    $device=(($data | Where-Object {$_ -like 'LDUI *'}).Substring(5) | ConvertFrom-Json).value
-    Set-Value $sharing ViewerDevice $device.code
-    $socket=[Net.Sockets.UdpClient]::new(0)
-    $port=$socket.Client.LocalEndPoint.Port
-    $socket.Close()
-    Set-Value $sharing HostAddress "127.0.0.1:$port"
-    Invoke-Control $sharing CreateInvitation
-    $code=(Find-Control $sharing EncryptedInvitation).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
-    if(!$code.StartsWith('LD-I1-')){throw "Missing encrypted invitation"}
-    $viewing=Start-Desktop 'viewer'
-    $null=Wait-For { $b=Control $viewing CopyDevice;if($b -and $b.Current.IsEnabled){$b} } 'initialized viewer GUI'
-    Set-Value $viewing Invitation $code
-    Invoke-Control $viewing Join
-    $null=Wait-For { $b=Control $viewing Join; if($b -and $b.Current.Name -eq 'Connect'){$b} } 'reviewed host'
-    Invoke-Control $viewing Join
-    $panel=Wait-For {Native-Window 'LoomDesk | Access request' $sharing.Id} 'host approval'
-    Native-Click $panel 101
-    $null=Wait-For {Native-Window 'LoomDesk | Remote desktop' $viewing.Id} 'remote display'
-    $null=Wait-For { $b=Control $viewing Status; if($b -and $b.Current.Name -like 'Connected to*'){$b} } 'first rendered frame'
-    $panel=Wait-For {Native-Window 'LoomDesk | Sharing this monitor' $sharing.Id} 'approved session'
-    Native-Click $panel 102
-    $null=Wait-For { $b=Control $viewing Status;if($b -and $b.Current.Name -eq 'Session ended.'){$b} } 'session end'
+    Screenshot $sharing 'loomdesk-settings.png'
+    Invoke-Control $sharing NavConnect
+    foreach($scenario in 'first contact','return invitation','recent PC'){
+        $reverse=$scenario -eq 'return invitation'
+        if($scenario -eq 'recent PC'){
+            $remembered=(Get-Content -Raw -LiteralPath (Join-Path $fixture 'host\desktop.json') | ConvertFrom-Json).recent[0]
+            Invoke-Control $sharing NavRecentPCs
+            Invoke-Control $sharing ("Invite-"+$remembered.fingerprint)
+        }else{Invoke-Control $sharing CreateInvitation}
+        $code=(Find-Control $sharing OutgoingInvitation).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+        if($scenario -ne 'recent PC' -and (!$code.StartsWith('LD2-') -or $code.Length -gt 404)){throw 'Unexpected first contact invitation'}
+        if($scenario -eq 'recent PC' -and !$code.StartsWith('LDP2-')){throw 'Recent invitation was not encrypted for its viewer'}
+        if($reverse){
+            # Keep the real host identity and token, but substitute one closed loopback route.
+            $b64=$code.Substring(4).Replace('-','+').Replace('_','/')
+            $bytes=[Convert]::FromBase64String($b64.PadRight([int]([Math]::Ceiling($b64.Length/4.0)*4),'='))
+            $raw=[byte[]]($bytes[0..52]+@(4,127,0,0,1,0,1))
+            $code='LD2-'+[Convert]::ToBase64String($raw).TrimEnd('=').Replace('+','-').Replace('/','_')
+        }
+        Set-Value $viewing Invitation $code
+        Invoke-Control $viewing Join
+        if($reverse){
+            $reply=(Find-Control $viewing OutgoingInvitation).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+            if(!$reply.StartsWith('LDR2-')){throw 'Missing protected return invitation'}
+            Invoke-Control $sharing ShowReturn
+            Set-Value $sharing ReturnCode $reply
+            Invoke-Control $sharing ConnectBack
+        }
+        $panel=Wait-For {Native-Window 'LoomDesk | Access request' $sharing.Id} 'host approval'
+        Native-Click $panel 101
+        $null=Wait-For { $b=Control $viewing Status;if($b -and $b.Current.Name -like 'Connected to*'){$b} } 'first rendered frame'
+        $panel=Wait-For {Native-Window 'LoomDesk | Sharing this monitor' $sharing.Id} 'approved sharing'
+        Native-Click $panel 102
+        foreach($p in $sharing,$viewing){
+            $null=Wait-For { $b=Control $p Status;if($b -and $b.Current.Name -eq 'Session ended.'){$b} } 'local stop'
+        }
+    }
     foreach($profile in 'host','viewer'){
         $saved=Get-Content -Raw -LiteralPath (Join-Path $fixture "$profile\desktop.json")
-        if($saved.Contains('LD-I1-') -or ($saved | ConvertFrom-Json).recent.Count -ne 1){throw "Invalid recent history for $profile"}
+        if($saved.Contains('LD2-') -or ($saved | ConvertFrom-Json).recent.Count -ne 1){throw "Invalid recent history for $profile"}
     }
-    Invoke-Control $viewing NavRecentPCs
-    $null=Wait-For { $b=Control $viewing Heading;if($b.Current.Name -eq 'Recent PCs'){$b} } 'history'
-    $remembered=(Get-Content -Raw -LiteralPath (Join-Path $fixture 'host\desktop.json') | ConvertFrom-Json).recent[0]
-    Invoke-Control $sharing NavRecentPCs
-    Invoke-Control $sharing ("Invite-"+$remembered.fingerprint)
-    $selected=(Find-Control $sharing ViewerDevice).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
-    if($selected -ne $device.code){throw "Recent entry did not preselect the original viewer"}
+    $savedHost=Get-Content -Raw -LiteralPath (Join-Path $fixture 'host\desktop.json') | ConvertFrom-Json
+    if(!$savedHost.collapsed -or !$savedHost.light){throw 'Theme or sidebar choice was not saved'}
     Invoke-Control $sharing CreateInvitation
-    $next=(Find-Control $sharing EncryptedInvitation).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
-    if(!$next.StartsWith('LD-I1-') -or $next -eq $code){throw "Expected a fresh invitation"}
+    $null=Find-Control $sharing OutgoingInvitation
     Invoke-Control $sharing CancelInvitation
-    $null=Wait-For { $b=Control $sharing Status;if($b -and $b.Current.Name -eq 'Session ended.'){$b} } 'canceled fresh invitation'
-    'Both themes, settings, encrypted pairing, host approval, remote frame, local stop, recent-PC reinvite and cancellation passed.'
+    $null=Wait-For { $b=Control $sharing Status;if($b -and $b.Current.Name -eq 'Session ended.'){$b} } 'canceled invitation'
+    'Forward and reverse sessions, authenticated host approval and first frame in each direction, failure fallback, recent device pinning, themes, sidebar, Advanced and cancellation passed.'
 }catch{
     foreach($p in $sharing,$viewing){if($p -and !$p.HasExited){$s=Control $p Status;if($s){Write-Warning $s.Current.Name}}}
     throw

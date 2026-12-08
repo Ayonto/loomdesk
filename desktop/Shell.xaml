@@ -37,6 +37,32 @@
     <Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger></ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Style x:Key="ScrollPage" TargetType="RepeatButton">
+   <Setter Property="Focusable" Value="False"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton">
+    <Border Background="Transparent"/>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="ScrollBar">
+   <Setter Property="Width" Value="10"/><Setter Property="Background" Value="{DynamicResource Base}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+    <Border Background="{TemplateBinding Background}" Padding="2">
+     <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="{TemplateBinding Orientation}">
+      <Track.DecreaseRepeatButton><RepeatButton x:Name="Dec" Style="{StaticResource ScrollPage}" Command="ScrollBar.PageUpCommand"/></Track.DecreaseRepeatButton>
+      <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb">
+       <Border x:Name="Grip" Background="{DynamicResource Line}" CornerRadius="3" MinHeight="6" MinWidth="6"/>
+       <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource Muted}"/></Trigger>
+        <Trigger Property="IsDragging" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource Accent}"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+      <Track.IncreaseRepeatButton><RepeatButton x:Name="Inc" Style="{StaticResource ScrollPage}" Command="ScrollBar.PageDownCommand"/></Track.IncreaseRepeatButton>
+     </Track>
+    </Border>
+    <ControlTemplate.Triggers><Trigger Property="Orientation" Value="Horizontal">
+     <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False"/><Setter TargetName="Dec" Property="Command" Value="ScrollBar.PageLeftCommand"/>
+     <Setter TargetName="Inc" Property="Command" Value="ScrollBar.PageRightCommand"/>
+    </Trigger></ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+   <Style.Triggers><Trigger Property="Orientation" Value="Horizontal"><Setter Property="Width" Value="Auto"/><Setter Property="Height" Value="10"/></Trigger></Style.Triggers>
+  </Style>
   <Style TargetType="CheckBox"><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Margin" Value="0,5,16,5"/></Style>
  </Window.Resources>
  <Grid>
@@ -45,6 +71,9 @@
   <Border Grid.ColumnSpan="2" Background="{DynamicResource Rail}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
    <DockPanel Margin="22,0"><Button x:Name="Theme" DockPanel.Dock="Right" VerticalAlignment="Center" Padding="12,6"/>
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+     <Button x:Name="Sidebar" Padding="7" Margin="0,0,14,0" ToolTip="Collapse sidebar">
+      <Path Width="16" Height="16" Stretch="Uniform" Stroke="{DynamicResource Ink}" StrokeThickness="1.5" Data="M1 2 H17 V15 H1 Z M6 2 V15"/>
+     </Button>
      <Border Width="32" Height="32" CornerRadius="3" Background="{DynamicResource Accent}">
       <Path Data="M6,9 L16,9 16,13 10,13 10,19 6,19 Z M13,17 L19,17 19,11 23,11 23,21 13,21 Z" Fill="{DynamicResource AccentInk}" Stretch="None" HorizontalAlignment="Center" VerticalAlignment="Center"/>
      </Border>
@@ -54,7 +83,7 @@
   </Border>
   <Border Grid.Row="1" Background="{DynamicResource Rail}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
    <DockPanel Margin="12,24,12,16">
-    <StackPanel DockPanel.Dock="Bottom" Margin="7,0,4,0">
+    <StackPanel x:Name="LocalInfo" DockPanel.Dock="Bottom" Margin="7,0,4,0">
      <Border Height="1" Background="{DynamicResource Line}" Margin="0,0,0,14"/>
      <TextBlock Text="Local device" Foreground="{DynamicResource Muted}" FontSize="11"/>
      <TextBlock x:Name="LocalName" Margin="0,4,0,0" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
@@ -62,7 +91,7 @@
     <StackPanel x:Name="Nav"/>
    </DockPanel>
   </Border>
-  <ScrollViewer Grid.Column="1" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+  <ScrollViewer x:Name="PageScroll" Grid.Column="1" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
    <StackPanel Margin="32,25,32,26"><TextBlock x:Name="Heading" FontSize="31" FontWeight="Bold"/>
     <TextBlock x:Name="Lead" Margin="0,5,0,22" Foreground="{DynamicResource Muted}"/>
     <ContentControl x:Name="Body" HorizontalContentAlignment="Stretch"/>

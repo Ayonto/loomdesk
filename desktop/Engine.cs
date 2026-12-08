@@ -19,6 +19,7 @@ namespace LoomDeskDesktop {
     }
     public sealed class Preferences {
         public bool light {get;set;}
+        public bool collapsed {get;set;}
         public List<Peer> recent {get;set;}
         public Preferences(){recent=new List<Peer>();}
     }
@@ -34,11 +35,11 @@ namespace LoomDeskDesktop {
         readonly Preferences prefs;
         readonly string settingsFile;
         Process session;
-        bool closing, busy, stopping, inspecting;
-        Peer local, pendingPeer, reviewed;
+        bool closing, busy, stopping, returnInvite, advanced, showReturn, mapPort=true, authenticated;
+        Peer local, pendingPeer;
         Display[] displays=new Display[0];
-        string activeRole="", invite="", incoming="", deviceInput="", pinned="", note="Ready";
-        string listenAddress;
+        string activeRole="", invite="", incoming="", returnCode="", pinned="", note="Ready";
+        string listenAddress="", routeInfo="";
         int monitor=0, fps=60;
         string codec="auto", clip="off", receiveFolder="";
         string[] sendFiles=new string[0];
@@ -66,12 +67,12 @@ namespace LoomDeskDesktop {
                 catch(InvalidOperationException){note="Could not read saved preferences.";}
             }
             if(prefs.recent==null) prefs.recent=new List<Peer>();
-            prefs.recent.RemoveAll(p=>p==null || String.IsNullOrEmpty(p.code) || String.IsNullOrEmpty(p.fingerprint));
+            prefs.recent.RemoveAll(p=>p==null || String.IsNullOrEmpty(p.fingerprint));
             using(var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("Shell.xaml")){
                 window=(Window)XamlReader.Load(resource);
             }
             window.FontFamily=new System.Windows.Media.FontFamily(new Uri(AppDomain.CurrentDomain.BaseDirectory), "./#IBM Plex Mono");
-            listenAddress=LanAddress();
+
             window.SourceInitialized+=(s,e)=>ApplyTitle();
             window.Closed+=(s,e)=>{closing=true;Cancel();};
             window.Loaded+=async (s,e)=>{
@@ -103,6 +104,7 @@ namespace LoomDeskDesktop {
         }
         void Approved(Peer peer, string message){
             Remember(peer);
+            authenticated=true;incoming="";
             // The worker owns the selections for this session. A later peer
             // should only receive files explicitly chosen for that session.
             sendFiles=new string[0];
@@ -110,19 +112,20 @@ namespace LoomDeskDesktop {
             Status(message);
             Render();
         }
-        static string LanAddress(){
-            string fallback="127.0.0.1";
+        static string[] Addresses(){
+            var routes=new List<string>();
             foreach(var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()){
                 if(nic.OperationalStatus!=System.Net.NetworkInformation.OperationalStatus.Up ||
-                    nic.NetworkInterfaceType==System.Net.NetworkInformation.NetworkInterfaceType.Loopback)continue;
-                var props=nic.GetIPProperties();
-                foreach(var ip in props.UnicastAddresses){
-                    if(ip.Address.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork)continue;
-                    if(props.GatewayAddresses.Count>0)return ip.Address+":45455";
-                    fallback=ip.Address.ToString();
+                   nic.NetworkInterfaceType==System.Net.NetworkInformation.NetworkInterfaceType.Loopback)continue;
+                foreach(var item in nic.GetIPProperties().UnicastAddresses){
+                    var ip=item.Address;
+                    if(System.Net.IPAddress.IsLoopback(ip)||ip.IsIPv6LinkLocal||ip.IsIPv6Multicast)continue;
+                    if(ip.AddressFamily==System.Net.Sockets.AddressFamily.InterNetworkV6)
+                        ip=new System.Net.IPAddress(ip.GetAddressBytes());
+                    var value=ip.ToString();if(!routes.Contains(value))routes.Add(value);
                 }
             }
-            return fallback+":45455";
+            return routes.ToArray();
         }
         void Cancel(){
             stopping=true;
@@ -140,8 +143,15 @@ namespace LoomDeskDesktop {
                     if(v.ContainsKey("displays"))displays=json.ConvertToType<Display[]>(v["displays"]);
                     if(displays.Length>0)monitor=displays[0].index;
                     break;
-                case "peer": reviewed=json.ConvertToType<Peer>(v);break;
-                case "invite": invite=(string)v["code"];pendingPeer=json.ConvertToType<Peer>(v["peer"]); Status("Invitation ready. Waiting for the viewer.");Render();break;
+                case "progress": Status((string)v["text"]);Render();break;
+                case "authenticated":
+                    pendingPeer=json.ConvertToType<Peer>(v);invite="";authenticated=true;
+                    Status(activeRole=="share"?"Review the access request on this PC.":"Waiting for host approval…");Render();break;
+                case "ready":
+                    bool changed=invite!="" && invite!=(string)v["code"];
+                    invite=(string)v["code"];returnInvite=(bool)v["reverse"];
+                    routeInfo=(string)v["routes"];
+                    Status(changed?"Network address changed. Copy the updated invitation.":returnInvite?"Send the return invitation to the host.":"Invitation ready to send.");Render();break;
                 case "approved": Approved(json.ConvertToType<Peer>(v),"Approved. Opening the remote desktop…");break;
                 }
             } else if(line.StartsWith("Host approved screen sharing")){
@@ -193,34 +203,33 @@ namespace LoomDeskDesktop {
             }
             return failure!=""?failure:last;
         }
-        async void Review(){
-            if(busy || inspecting)return;
-            inspecting=true;
-            string requested=incoming;
-            reviewed=null;
+        async void ConnectBack(){
+            if(session==null || activeRole!="share" || authenticated)return;
+            string code=returnCode.Trim();
+            if(!code.StartsWith("LDR2-",StringComparison.Ordinal) || code.Length>650){Status("Paste the viewer’s return invitation.");return;}
             try{
-                await Worker(new {action="inspect",code=requested},false);
-                if(incoming!=requested){reviewed=null;return;}
-                if(reviewed==null)throw new IOException("Could not read host identity.");
-                if(pinned!="" && pinned!=reviewed.fingerprint){reviewed=null;throw new IOException("This invitation belongs to a different recent PC.");}
-                Status("Verify the host fingerprint before connecting.");Render();
-            }catch(Exception e){Status(e.Message);}
-            finally{inspecting=false;}
+                var data=Encoding.UTF8.GetBytes(code+"\n");
+                await session.StandardInput.BaseStream.WriteAsync(data,0,data.Length);
+                await session.StandardInput.BaseStream.FlushAsync();
+                Status("Trying the viewer’s addresses…");Render();
+            }catch(Exception err){Status(err.Message);}
         }
         async void Start(bool host){
             if(busy || local==null)return;
-            if(!host && reviewed==null){Review();return;}
-            string code=host?deviceInput:incoming;
-            if(String.IsNullOrWhiteSpace(code)){Status(host?"Paste the viewer's device code.":"Paste the host's invitation.");return;}
-            busy=true;stopping=false;invite="";pendingPeer=null;activeRole=host?"share":"connect";
-            Status(host?"Creating invitation…":"Waiting for host approval…");Render();
+            string code=incoming.Trim();
+            if(!host && code.Length==0){Status("Paste the invitation from the person sharing their screen.");return;}
+            busy=true;stopping=false;invite="";pendingPeer=null;showReturn=false;authenticated=false;returnInvite=false;returnCode="";
+            activeRole=host?"share":"connect";
+            Status(host?"Finding addresses for the invitation…":"Trying the host’s addresses…");Render();
             try {
-                await Worker(new {action=host?"share":"join",code=code,address=listenAddress,expected=host?"":reviewed.fingerprint,
+                string action=host?"offer":code.StartsWith("LD-I1-",StringComparison.Ordinal)?"join":"dial";
+                var recipient=prefs.recent.Find(p=>p.fingerprint==pinned);
+                await Worker(new {action=action,code=host?(recipient==null?"":recipient.code??""):code,address=listenAddress.Trim(),routes=Addresses(),map_port=mapPort,expected=pinned,
                     monitor=monitor,fps=fps,encoder=codec,clipboard=clip,light=prefs.light,mute=mute,files=sendFiles,
                     folder=receiveFolder.Length==0?null:receiveFolder},true);
                 if(note!="Access request declined.")Status("Session ended.");
             }catch(Exception err){if(!closing)Status(err.Message);}
-            finally{busy=false;activeRole="";invite="";reviewed=null;incoming="";stopping=false;if(!closing)Render();}
+            finally{busy=false;activeRole="";invite="";returnCode="";stopping=false;returnInvite=false;authenticated=false;if(!closing)Render();}
         }
     }
 }

@@ -75,8 +75,9 @@ namespace LoomDeskDesktop {
         }
         void InitLayout(){
             var theme=Find<Button>("Theme");Id(theme,"Theme");theme.Click+=(s,e)=>{prefs.light=!prefs.light;ApplyTheme();Save();Render();};
-            string[] pages={"Connect","Share","Recent PCs","Settings"};
-            string[] icons={"M2 3 H18 V14 H2 Z M7 18 H13 M10 14 V18","M2 10 V17 H17 V10 M10 13 V2 M5 7 L10 2 15 7",
+            var sidebar=Find<Button>("Sidebar");sidebar.Click+=(s,e)=>{prefs.collapsed=!prefs.collapsed;Save();Render();};
+            string[] pages={"Connect","Recent PCs","Settings"};
+            string[] icons={"M2 3 H18 V14 H2 Z M7 18 H13 M10 14 V18",
                 "M3 6 A8 8 0 1 1 2 12 M2 2 V7 H7 M10 5 V10 L14 12","M2 5 H18 M2 14 H18 M7 2 V8 M13 11 V17"};
             for(int i=0;i<pages.Length;i++){
                 string name=pages[i];var b=ActionButton(name,()=>Go(name));b.HorizontalContentAlignment=HorizontalAlignment.Left;
@@ -84,17 +85,23 @@ namespace LoomDeskDesktop {
                 var row=new StackPanel{Orientation=Orientation.Horizontal};var mark=new System.Windows.Shapes.Path{
                     Width=18,Height=18,Data=Geometry.Parse(icons[i]),Stretch=Stretch.Uniform,StrokeThickness=1.4,Margin=new Thickness(0,0,13,0)};
                 mark.SetBinding(Shape.StrokeProperty,new System.Windows.Data.Binding("Foreground"){Source=b});
-                row.Children.Add(mark);row.Children.Add(new TextBlock{Text=name});b.Content=row;
+                row.Children.Add(mark);row.Children.Add(new TextBlock{Text=name=="Connect"?"Connections":name});b.ToolTip=name=="Connect"?"Connections":name;AutomationProperties.SetName(b,(string)b.ToolTip);b.Content=row;
                 nav[name]=b;Find<StackPanel>("Nav").Children.Add(b);
             }
         }
-        void Go(string where){page=where;Render();}
+        void Go(string where){page=where;Render();Find<ScrollViewer>("PageScroll").ScrollToTop();}
         static string Short(Peer peer){
             if(peer==null || peer.fingerprint.Length<12)return "Loading…";
             string f=peer.fingerprint.ToUpperInvariant();return f.Substring(0,4)+" "+f.Substring(4,4)+" "+f.Substring(8,4);
         }
         void Render(){
+            ((Grid)window.Content).ColumnDefinitions[0].Width=new GridLength(prefs.collapsed?66:190);
+            Find<StackPanel>("LocalInfo").Visibility=prefs.collapsed?Visibility.Collapsed:Visibility.Visible;
+            var sidebar=Find<Button>("Sidebar");sidebar.ToolTip=prefs.collapsed?"Expand sidebar":"Collapse sidebar";AutomationProperties.SetName(sidebar,(string)sidebar.ToolTip);
             foreach(var item in nav){
+                var row=(StackPanel)item.Value.Content;
+                row.Children[1].Visibility=prefs.collapsed?Visibility.Collapsed:Visibility.Visible;
+                ((FrameworkElement)row.Children[0]).Margin=new Thickness(0,0,prefs.collapsed?0:13,0);
                 bool active=item.Key==page;
                 Bind(item.Value,Button.BackgroundProperty,active?"Active":"Rail");Bind(item.Value,Button.ForegroundProperty,active?"Accent":"Muted");
                 Bind(item.Value,Button.BorderBrushProperty,active?"Line":"Rail");item.Value.FontWeight=active?FontWeights.Bold:FontWeights.Normal;
@@ -102,21 +109,11 @@ namespace LoomDeskDesktop {
             Find<TextBlock>("LocalName").Text=local==null?Environment.MachineName:local.name;
             string title,lead;FrameworkElement content;
             switch(page){
-                case "Share":title="Share this PC";lead="Invite one viewer to your Windows desktop.";content=Share();break;
                 case "Recent PCs":title="Recent PCs";lead="Devices that completed an approved connection with this PC.";content=History(false);break;
                 case "Settings":title="Session settings";lead="Choose what to use for the next connection.";content=Settings();break;
-                default:title="Remote desktop";lead="Connect to another PC using its invitation.";content=Connect();break;
+                default:title="Remote access";lead=busy?(activeRole=="share"?"Sharing requires your approval on this PC.":"The person sharing must approve your request."):"Start on the PC whose screen you want to share.";content=Connect();break;
             }
             Find<TextBlock>("Heading").Text=title;Find<TextBlock>("Lead").Text=lead;Find<ContentControl>("Body").Content=content;Status(note);
-        }
-        Border IdentityCard(){
-            var p=Section("This device");
-            p.Children.Add(Text(local==null?Environment.MachineName:local.name,19,"Ink",true));
-            var fp=Text(Short(local),16,"Accent");fp.Margin=new Thickness(0,3,0,9);p.Children.Add(fp);
-            fp.ToolTip=local==null?"":local.fingerprint;
-            p.Children.Add(Text("Give your device code to the person sharing their screen.",12,"Muted"));Gap(p,14);
-            var copy=ActionButton("Copy device code",()=>Copy(local.code,"Device code"));copy.IsEnabled=local!=null;Id(copy,"CopyDevice");
-            copy.HorizontalAlignment=HorizontalAlignment.Left;p.Children.Add(copy);return Box(p);
         }
         TextBox CodeRow(StackPanel p,string label,string value,string id,Action<string> setter){
             var input=Field(value,id,setter,true);
@@ -124,24 +121,63 @@ namespace LoomDeskDesktop {
             var l=Text(label,12,"Muted");l.VerticalAlignment=VerticalAlignment.Center;
             p.Children.Add(Pair(l,paste));Gap(p,6);p.Children.Add(input);return input;
         }
+        Button StepButton(string label,string id,Action action,bool primary){
+            var b=ActionButton(label,action,primary);Id(b,id);b.HorizontalAlignment=HorizontalAlignment.Left;b.IsEnabled=local!=null;return b;
+        }
         FrameworkElement Connect(){
             var all=new StackPanel();
-            var p=Section("Connect to a PC");
-            if(pinned!=""){var selected=prefs.recent.FirstOrDefault(x=>x.fingerprint==pinned);
-                p.Children.Add(Text("Selected: "+(selected==null?pinned:selected.name),12,"Accent"));
-                p.Children.Add(ActionButton("Clear selection",()=>{pinned="";reviewed=null;Render();}));Gap(p,7);}
-            Button join=null; TextBlock identity=null;
-            CodeRow(p,"Host invitation",incoming,"Invitation",v=>{
-                incoming=v;reviewed=null;if(join!=null)join.Content="Review invitation";if(identity!=null){identity.Text="";identity.Visibility=Visibility.Collapsed;}
-            });
-            identity=Text(reviewed==null?"":reviewed.name+"\n"+reviewed.fingerprint,12,"Muted");identity.Margin=new Thickness(0,9,0,0);
-            identity.Visibility=reviewed==null?Visibility.Collapsed:Visibility.Visible;p.Children.Add(identity);
-            Gap(p,14);join=ActionButton(reviewed==null?"Review invitation":"Connect",()=>Start(false),true);Id(join,"Join");
-            join.IsEnabled=!busy&&local!=null;join.HorizontalAlignment=HorizontalAlignment.Left;p.Children.Add(join);
-            all.Children.Add(Pair(IdentityCard(),Box(p),true));Gap(all,18);
-            if(busy){all.Children.Add(SessionBox());Gap(all,18);}
-            all.Children.Add(History(true));
-            if(displays.Length>0){Gap(all,18);all.Children.Add(DisplayMap());}
+            if(pinned!=""){
+                var peer=prefs.recent.FirstOrDefault(x=>x.fingerprint==pinned);
+                var selected=Text("Selected PC · "+(peer==null?pinned:peer.name),13,"Muted");
+                all.Children.Add(Pair(selected,ActionButton("Clear selection",()=>{pinned="";Render();})));Gap(all,14);
+            }
+            if(busy){
+                var panel=Section(activeRole=="share"?"Share this PC":"View another PC");
+                if(invite!=""){
+                    panel.Children.Add(Text(returnInvite?"Send this return invitation to the host":"Send this invitation to your viewer",19,"Ink",true));Gap(panel,6);
+                    panel.Children.Add(Text(returnInvite?"On the sharing PC, open Connect back and paste it there.":"The viewer pastes it into View another PC. You’ll approve their request here.",13,"Muted"));Gap(panel,14);
+                    var field=Field(invite,"OutgoingInvitation",v=>{},true);field.IsReadOnly=true;panel.Children.Add(field);Gap(panel,10);
+                    panel.Children.Add(Pair(StepButton(returnInvite?"Copy return invitation":"Copy invitation","CopyInvitation",()=>Copy(invite,"Invitation"),true),
+                        StepButton("Cancel invitation","CancelInvitation",Cancel,false)));
+                    Gap(panel,12);panel.Children.Add(Text(routeInfo+" · Expires in five minutes",12,"Muted"));
+                }else{
+                    panel.Children.Add(Text(note,15));Gap(panel,12);panel.Children.Add(StepButton(authenticated?"End session":"Cancel","Stop",Cancel,false));
+                }
+                all.Children.Add(Box(panel));Gap(all,14);
+                if(activeRole=="share" && !authenticated){
+                    var back=Section("Viewer can’t reach this PC?");
+                    back.Children.Add(StepButton(showReturn?"Hide return invitation":"Connect back","ShowReturn",()=>{showReturn=!showReturn;Render();},false));
+                    if(showReturn){Gap(back,10);CodeRow(back,"Return invitation from the viewer",returnCode,"ReturnCode",v=>returnCode=v);Gap(back,10);
+                        back.Children.Add(StepButton("Connect to viewer","ConnectBack",ConnectBack,true));}
+                    all.Children.Add(Box(back));
+                }
+                return all;
+            }
+            var host=Section("Share this PC");
+            host.Children.Add(Text(local==null?Environment.MachineName:local.name,20,"Ink",true));Gap(host,7);
+            host.Children.Add(Text("Send one invitation to the person who will view your screen. You choose whether to allow control.",13,"Muted"));Gap(host,19);
+            host.Children.Add(StepButton("Create invitation","CreateInvitation",()=>Start(true),true));
+            var join=Section("View another PC");
+            CodeRow(join,"Invitation from the host",incoming,"Invitation",v=>incoming=v);Gap(join,12);
+            join.Children.Add(StepButton("Connect","Join",()=>Start(false),true));
+            all.Children.Add(Pair(Box(host),Box(join),true));Gap(all,16);
+            var advancedBox=Section("Network");
+            var toggle=StepButton(advanced?"Hide advanced options":"Advanced","Advanced",()=>{advanced=!advanced;Render();},false);
+            if(!advanced){
+                string network=String.IsNullOrWhiteSpace(listenAddress)?"Automatic direct connection":"Manual address · "+listenAddress;
+                advancedBox.Children.Add(Pair(Text(network,13,"Muted"),toggle));
+            }
+            else{
+                advancedBox.Children.Add(Pair(Text("Connection options",13,"Muted"),toggle));Gap(advancedBox,12);
+                advancedBox.Children.Add(Text("Manual listening address (optional)",12,"Muted"));Gap(advancedBox,5);
+                advancedBox.Children.Add(Field(listenAddress,"HostAddress",v=>listenAddress=v));Gap(advancedBox,5);
+                advancedBox.Children.Add(Text("Leave blank for automatic discovery. For an existing forward, enter IP:port or [IPv6]:port.",12,"Muted"));Gap(advancedBox,10);
+                var mapper=new CheckBox{Content="Request a temporary UDP port on my router",IsChecked=mapPort};Id(mapper,"MapPort");
+                mapper.Click+=(s,e)=>mapPort=mapper.IsChecked==true;advancedBox.Children.Add(mapper);
+            }
+            all.Children.Add(Box(advancedBox));Gap(all,16);
+            if(prefs.recent.Count>0){all.Children.Add(History(true));Gap(all,16);}
+            if(displays.Length>0)all.Children.Add(DisplayMap());
             return all;
         }
         Border DisplayMap(){
@@ -174,31 +210,6 @@ namespace LoomDeskDesktop {
             };
             map.SizeChanged+=(s,e)=>draw();return Box(p);
         }
-        Border SessionBox(){
-            var p=Section(activeRole=="share"?"Host session":"Viewer session");
-            var status=Text(note,13,"Muted");status.VerticalAlignment=VerticalAlignment.Center;
-            p.Children.Add(Pair(status,ActionButton("End session",Cancel)));return Box(p);
-        }
-        FrameworkElement Share(){
-            var all=new StackPanel();var p=Section("Viewer access");
-            CodeRow(p,"Viewer device code",deviceInput,"ViewerDevice",v=>deviceInput=v);
-            Gap(p,13);p.Children.Add(Text("Address the viewer can reach",12,"Muted"));Gap(p,5);
-            p.Children.Add(Field(listenAddress,"HostAddress",v=>listenAddress=v));
-            Gap(p,6);p.Children.Add(Text("The LAN address is filled in. For internet access, enter your reachable IP and UDP port.",12,"Muted"));
-            Gap(p,14);var create=ActionButton("Create invitation",()=>Start(true),true);
-            Id(create,"CreateInvitation");create.IsEnabled=!busy&&local!=null;create.HorizontalAlignment=HorizontalAlignment.Left;p.Children.Add(create);
-            all.Children.Add(Box(p));Gap(all,16);
-            if(invite!=""){
-                var ready=Section("Invitation ready");
-                ready.Children.Add(Text("Send this invitation to "+pendingPeer.name+". It expires in five minutes. You will approve the request on this PC.",13,"Muted"));Gap(ready,10);
-                var sealedCode=Field(invite,"EncryptedInvitation",v=>{},true);sealedCode.IsReadOnly=true;
-                ready.Children.Add(sealedCode);Gap(ready,10);
-                var copy=ActionButton("Copy invitation",()=>Copy(invite,"Invitation"),true);Id(copy,"CopyInvitation");
-                var cancel=ActionButton("Cancel invitation",Cancel);Id(cancel,"CancelInvitation");
-                ready.Children.Add(Pair(copy,cancel));all.Children.Add(Box(ready));
-            }else if(busy)all.Children.Add(SessionBox());
-            return all;
-        }
         Border History(bool compact){
             var p=Section("Recent connections");
             if(prefs.recent.Count==0){
@@ -208,9 +219,9 @@ namespace LoomDeskDesktop {
                 foreach(var peer in prefs.recent.Take(compact?3:20)){
                     var details=new StackPanel();details.Children.Add(Text(peer.name,14,"Ink",true));
                     DateTime dt;string date=DateTime.TryParse(peer.last,out dt)?dt.ToLocalTime().ToString("yyyy-MM-dd HH:mm"):"";
-                    details.Children.Add(Text(Short(peer)+"  /  "+date,11,"Muted"));
-                    var actions=new WrapPanel();var share=ActionButton("Invite",()=>{deviceInput=peer.code;Go("Share");});
-                    var join=ActionButton("Connect",()=>{pinned=peer.fingerprint;reviewed=null;incoming="";Go("Connect");});
+                    details.Children.Add(Text("Fingerprint "+Short(peer)+"  /  "+date,11,"Muted"));
+                    var actions=new WrapPanel();var share=ActionButton("Invite",()=>{if(busy)return;pinned=peer.fingerprint;Go("Connect");Start(true);});
+                    var join=ActionButton("Connect",()=>{if(busy)return;pinned=peer.fingerprint;incoming="";Go("Connect");});
                     Id(share,"Invite-"+peer.fingerprint);Id(join,"Connect-"+peer.fingerprint);
                     foreach(var b in new[]{share,join}){b.Padding=new Thickness(8,5,8,5);b.Margin=new Thickness(3,0,0,0);actions.Children.Add(b);}
                     if(!compact){var forget=ActionButton("Forget",()=>{prefs.recent.Remove(peer);if(pinned==peer.fingerprint)pinned="";Save();Render();});forget.Margin=new Thickness(3,0,0,0);forget.Padding=new Thickness(8,5,8,5);actions.Children.Add(forget);}
@@ -230,7 +241,14 @@ namespace LoomDeskDesktop {
             section.Children.Add(row);Gap(section,9);
         }
         FrameworkElement Settings(){
-            var all=new StackPanel();var media=Section("Screen & audio");
+            var all=new StackPanel();
+            if(local!=null){
+                var identity=Section("Device identity");identity.Children.Add(Text(local.name,16,"Ink",true));Gap(identity,5);
+                var fp=Text("Verification fingerprint · "+local.fingerprint,12,"Muted");identity.Children.Add(fp);
+                all.Children.Add(Box(identity));Gap(all,14);
+            }
+            if(displays.Length>0){all.Children.Add(DisplayMap());Gap(all,14);}
+            var media=Section("Screen & audio");
             Choices(media,"Host video encoder",new[]{"auto","nvenc","vp8"},codec,v=>{codec=v;Render();});
             Choices(media,"Maximum frames per second",new[]{"15","30","60","120"},fps.ToString(),v=>{fps=int.Parse(v);Render();});
             media.Children.Add(Text("Host monitor index",12,"Muted"));Gap(media,5);

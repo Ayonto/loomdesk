@@ -52,7 +52,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ffmpeg", default=shutil.which("ffmpeg.exe"),
                         help="path to ffmpeg.exe from the extracted Gyan static build")
-    parser.add_argument("--output", type=Path, default=ROOT / "dist")
+    parser.add_argument("--output", type=Path, default=ROOT / "dist" / "direct")
     args = parser.parse_args()
     if not args.ffmpeg:
         parser.error("supply --ffmpeg or put the Gyan static ffmpeg.exe on PATH")
@@ -95,11 +95,15 @@ def main():
     }
     for name in ("IBMPlexMono-Regular.ttf", "IBMPlexMono-Bold.ttf", "OFL.txt"):
         sources[name] = ROOT / "crates/loomdesk/assets" / name
+    for name in ("WINDOWS.md", "assets/icon.png", "assets/screenshots/loomdesk-dark.png",
+                 "assets/screenshots/loomdesk-light.png", "assets/screenshots/loomdesk-settings.png"):
+        sources[name] = ROOT / name
     notices = "Third-party-notices.txt"
     expected = set(sources) | {notices}
-    if any(file.name not in expected for file in folder.iterdir()):
+    if any(file.relative_to(folder).as_posix() not in expected for file in folder.rglob("*") if file.is_file()):
         parser.error("the output folder contains other files; choose a fresh --output to keep the bundle clean")
     for filename, source in sources.items():
+        (folder / filename).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, folder / filename)
     write_notices(metadata, folder / notices)
     archive = output / f"{NAME}.zip"

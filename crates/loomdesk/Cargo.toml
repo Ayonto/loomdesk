@@ -17,6 +17,7 @@ crypto_box = { version = "0.9.1", features = ["seal"] }
 base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
+portmapper = { version = "0.20.3", default-features = false }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Controls", "Win32_Graphics_Dwm", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole"] }
 windows = { version = "0.58", features = ["Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_System_Com"] }
 opus = "0.4"

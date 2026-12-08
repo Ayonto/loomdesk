@@ -15,3 +15,6 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 getrandom = "0.3"
 sha2 = "0.10"
+base64 = "0.22"
+socket2 = "0.6"
+crypto_secretbox = "0.1"
